@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Collaborative Generation</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600;9..144,700&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+  :root[data-theme="dark"]{
+    --bg: #14161B;
+    --bg-panel: #1B1E24;
+    --bg-panel-2: #21242B;
+    --ink: #E7E3D6;
+    --ink-dim: #8D8878;
+    --accent: #55A99A;
+    --accent-soft: rgba(85,169,154,0.14);
+    --ai: #CC9A4C;
+    --ai-soft: rgba(204,154,76,0.14);
+    --border: #2B2E36;
+    --danger: #C25454;
+  }
+  :root[data-theme="light"]{
+    --bg: #EFE7D8;
+    --bg-panel: #E4DAC3;
+    --bg-panel-2: #DAD0B7;
+    --ink: #24221B;
+    --ink-dim: #74705F;
+    --accent: #2E6E62;
+    --accent-soft: rgba(46,110,98,0.10);
+    --ai: #8A5C1E;
+    --ai-soft: rgba(138,92,30,0.12);
+    --border: #D3C6A9;
+    --danger: #A83E3E;
+  }
+
+  *{ box-sizing: border-box; }
+  html,body{ height:100%; margin:0; }
+  body{
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Source Serif 4', serif;
+    display:flex;
+    flex-direction:column;
+    transition: background .25s ease, color .25s ease;
+  }
+
+  /* ---------- header ---------- */
+  header{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    padding: 12px 22px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink:0;
+  }
+  .brand{ display:flex; align-items:baseline; gap:10px; }
+  .brand .mark{ font-family:'Fraunces', serif; font-weight:700; font-size:22px; letter-spacing:0.01em; }
+  .brand .sub{ font-family:'JetBrains Mono', monospace; font-size:11px; color: var(--ink-dim); letter-spacing:0.06em; text-transform:uppercase; }
+
+  button.iconbtn, button.pill{
+    font-family:'JetBrains Mono', monospace;
+    font-size:12px;
+    background: transparent;
+    color: var(--ink);
+    border:1px solid var(--border);
+    border-radius:20px;
+    padding:7px 13px;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    gap:6px;
+    transition: border-color .15s ease, background .15s ease, opacity .15s ease;
+  }
+  button.iconbtn:hover, button.pill:hover{ border-color: var(--accent); }
+  button.pill.active{ background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+  button:disabled{ opacity:0.45; cursor:not-allowed; }
+
+  /* ---------- toolbar ---------- */
+  .toolbar{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:10px 22px;
+    border-bottom:1px solid var(--border);
+    flex-wrap:wrap;
+    background: var(--bg-panel);
+  }
+  .toolbar .spacer{ flex:1; }
+  .gen-btn{ position:relative; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+  .gen-ring circle{ transform-origin:center; }
+  #genTimerCircle{ stroke-dashoffset:43.98; }
+
+  .save-wrap{ position:relative; }
+  .save-menu{
+    position:absolute; top:calc(100% + 6px); right:0;
+    background: var(--bg-panel-2); border:1px solid var(--border);
+    border-radius:10px; padding:6px; display:none; flex-direction:column; gap:2px;
+    min-width:140px; z-index:20; box-shadow:0 6px 20px rgba(0,0,0,0.25);
+  }
+  .save-menu.open{ display:flex; }
+  .save-menu button{
+    background:transparent; border:none; color:var(--ink);
+    font-family:'JetBrains Mono', monospace; font-size:12px;
+    text-align:left; padding:8px 10px; border-radius:6px; cursor:pointer;
+  }
+  .save-menu button:hover{ background: var(--accent-soft); color: var(--accent); }
+
+  /* ---------- layout ---------- */
+  .layout{ flex:1; display:grid; grid-template-columns: 1fr 320px; min-height:0; }
+  @media (max-width: 900px){
+    .layout{ grid-template-columns: 1fr; }
+    aside{ order:2; border-left:none !important; border-top:1px solid var(--border); }
+  }
+
+  /* ---------- editor column ---------- */
+  .editor-col{ display:flex; flex-direction:column; min-width:0; position:relative; }
+  #editor{
+    flex:1; overflow-y:auto; padding: 40px 8vw 120px 8vw;
+    font-size:19px; line-height:1.75; outline:none; caret-color: var(--accent);
+    white-space: pre-wrap; word-wrap: break-word;
+  }
+  #editor:empty:before{ content: attr(data-placeholder); color: var(--ink-dim); font-style: italic; }
+  .ai-text{ color: var(--ai); background: var(--ai-soft); border-radius: 3px; padding: 0 1px; }
+
+  .statusbar{
+    display:flex; align-items:center; gap:18px; padding:9px 8vw;
+    border-top:1px solid var(--border); font-family:'JetBrains Mono', monospace;
+    font-size:11px; color: var(--ink-dim); flex-shrink:0; flex-wrap:wrap;
+  }
+  .statusbar .dot{ width:7px; height:7px; border-radius:50%; background: var(--ink-dim); display:inline-block; margin-right:6px; }
+  .statusbar .dot.live{ background: var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
+  .statusbar .dot.busy{ background: var(--ai); animation: pulse 1s infinite ease-in-out; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:.35;} }
+  #toast{ color: var(--accent); opacity:0; transition: opacity .3s ease; }
+
+  /* ---------- sidebar ---------- */
+  aside{
+    border-left:1px solid var(--border); background: var(--bg-panel);
+    overflow-y:auto; padding: 18px 18px 40px 18px;
+    font-family:'JetBrains Mono', monospace; font-size:12px;
+  }
+  .section{ border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:16px; }
+  .section:last-child{ border-bottom:none; }
+  .section h3{
+    font-family:'JetBrains Mono', monospace; font-size:10.5px; letter-spacing:0.08em;
+    text-transform:uppercase; color: var(--ink-dim); margin:0 0 10px 0;
+  }
+  .field{ margin-bottom:14px; }
+  .field:last-child{ margin-bottom:0; }
+  .field label{ display:flex; justify-content:space-between; margin-bottom:6px; color: var(--ink); }
+  .field label .val{ color: var(--accent); font-weight:600; }
+  .field .scale-labels{ display:flex; justify-content:space-between; font-size:10px; color: var(--ink-dim); margin-top:3px; }
+  input[type="range"]{ width:100%; accent-color: var(--accent); }
+  input[type="text"], input[type="password"], input[type="number"], select, textarea{
+    width:100%; background: var(--bg-panel-2); border:1px solid var(--border); color: var(--ink);
+    border-radius:6px; padding:7px 9px; font-family:'JetBrains Mono', monospace; font-size:12px;
+  }
+  textarea{ resize:vertical; min-height:60px; line-height:1.5; }
+  input:focus, select:focus, textarea:focus{ outline:none; border-color: var(--accent); }
+  .row{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .switch{ position:relative; width:36px; height:20px; flex-shrink:0; }
+  .switch input{ opacity:0; width:0; height:0; }
+  .slider-toggle{ position:absolute; cursor:pointer; inset:0; background: var(--bg-panel-2); border:1px solid var(--border); border-radius:20px; transition:.15s; }
+  .slider-toggle:before{ content:""; position:absolute; height:14px; width:14px; left:2px; top:2px; background: var(--ink-dim); border-radius:50%; transition:.15s; }
+  input:checked + .slider-toggle{ background: var(--accent-soft); border-color: var(--accent); }
+  input:checked + .slider-toggle:before{ transform: translateX(16px); background: var(--accent); }
+
+  .btn-full{
+    width:100%; background: var(--accent-soft); border:1px solid var(--accent); color: var(--accent);
+    border-radius:8px; padding:9px; font-family:'JetBrains Mono', monospace; font-size:12px; cursor:pointer; margin-top:4px;
+  }
+  .btn-full:hover{ opacity:0.85; }
+  .btn-ghost{
+    width:100%; background:transparent; border:1px solid var(--border); color: var(--ink-dim);
+    border-radius:8px; padding:8px; font-family:'JetBrains Mono', monospace; font-size:11px; cursor:pointer; margin-top:8px;
+  }
+  .btn-ghost:hover{ border-color: var(--ink-dim); color: var(--ink); }
+
+  .ledger{ display:flex; flex-wrap:wrap; gap:4px; min-height:20px; align-items:center; }
+  .tick{ width:5px; height:16px; background: var(--border); border-radius:1px; }
+  .tick.gen{ background: var(--ai); }
+  .tick.sum{ background: var(--accent); }
+  .tick.usersum{ background: #7B8FCC; }
+  .ledger-empty{ color: var(--ink-dim); font-size:11px; }
+
+  .hint{ color: var(--ink-dim); font-size:10.5px; line-height:1.5; margin-top:6px; }
+  .error-msg{ color: var(--danger); font-size:11px; margin-top:6px; line-height:1.4; }
+  #summaryDisplay{
+    background: var(--bg-panel-2); border:1px solid var(--border); border-radius:8px;
+    padding:10px; font-family:'Source Serif 4', serif; font-size:12.5px; line-height:1.6;
+    color: var(--ink); min-height:60px; white-space:pre-wrap;
+  }
+  .custom-input{ display:none; margin-top:6px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <span class="mark">CollabWriter</span>
+    <span class="sub">co-written drafts</span>
+  </div>
+  <button class="iconbtn" id="themeBtn" title="Toggle light/dark UI">☾ Dark UI</button>
+</header>
+
+<div class="toolbar">
+  <button class="pill gen-btn" id="generateBtn" title="Generate (Shift+Enter)">
+    <svg class="gen-ring" width="16" height="16" viewBox="0 0 18 18">
+      <circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-opacity="0.25" stroke-width="2"></circle>
+      <circle id="genTimerCircle" cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-width="2"
+              stroke-dasharray="43.98" transform="rotate(-90 9 9)"></circle>
+    </svg>
+    <span>Generate</span>
+  </button>
+  <button class="iconbtn" id="copyBtn" title="Copy all text">⎘ Copy</button>
+  <button class="iconbtn" id="cutBtn" title="Cut all text">✂ Cut</button>
+  <button class="iconbtn" id="pasteBtn" title="Paste at cursor">⎗ Paste</button>
+  <div class="spacer"></div>
+  <button class="pill" id="autoGenBtn" title="Toggle auto-generate">◎ Auto-generate: off</button>
+  <div class="save-wrap">
+    <button class="iconbtn" id="saveMenuBtn" title="Save draft">⇩ Save ▾</button>
+    <div class="save-menu" id="saveMenu">
+      <button data-fmt="txt">Plain text (.txt)</button>
+      <button data-fmt="md">Markdown (.md)</button>
+      <button data-fmt="pdf">PDF (.pdf)</button>
+    </div>
+  </div>
+</div>
+
+<div class="layout">
+  <div class="editor-col">
+    <div id="editor" contenteditable="true" spellcheck="true"
+        data-placeholder="Begin your story here. Press Shift+Enter or click to generate..."></div>
+    <div class="statusbar">
+      <span><span class="dot" id="connDot"></span><span id="connLabel">not connected</span></span>
+      <span id="wordCount">0 words</span>
+      <span id="tokEstimate">~0 tokens</span>
+      <span id="queueLabel">queue: 0</span>
+      <span id="toast"></span>
+    </div>
+  </div>
+
+  <aside>
+    <div class="section">
+      <!-- <h3>Connection</h3>
+      <div class="field">
+        <label>Endpoint URL</label>
+        <input type="text" id="llmUrl" placeholder="https://router.huggingface.co/v1/chat/completions" value="https://router.huggingface.co/v1/chat/completions">
+      </div>
+      <div class="field">
+        <label>Model name</label>
+        <input type="text" id="modelName" list="hfModelList" placeholder="local-model">
+        <datalist id="hfModelList"></datalist>
+      </div> -->
+      <!-- <div class="field">
+        <label>API key <span class="val">(optional, never saved)</span></label>
+        <input type="password" id="apiKey" placeholder="sk-... or hf_...">
+      </div>
+      <div id="connError" class="error-msg" style="display:none;"></div> -->
+    </div>
+
+    <div class="section">
+      <h3>Hugging Face (free tier)</h3>
+      <div class="hint" style="margin-top:0;">
+        <strong>Get a free API key:</strong>
+        <ol style="margin:6px 0 0 16px; padding:0;">
+          <li>Create a free account at <a href="https://huggingface.co/join" target="_blank" rel="noopener" style="color: var(--accent);">huggingface.co</a>.</li>
+          <li>Open <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener" style="color: var(--accent);">Settings → Access Tokens</a>.</li>
+          <li>Click <em>New token</em>, choose <em>Fine-grained</em>, and enable the <em>“Make calls to Inference Providers”</em> permission.</li>
+          <li>Copy the token (starts with <code>hf_…</code>) and paste it into the API key field above.</li>
+        </ol>
+        <div style="margin-top:6px;">Every account gets a small monthly credit allowance for free; larger models use credits faster than small ones.</div>
+      </div>
+      <button class="btn-full" id="useHfBtn">⚡ Use Hugging Face endpoint</button>
+            <div class="field">
+        <label>API key <span class="val">(optional, never saved)</span></label>
+        <input type="password" id="apiKey" placeholder="sk-... or hf_...">
+      </div>
+      <div id="connError" class="error-msg" style="display:none;"></div>
+      <button class="btn-ghost" id="loadHfModelsBtn" disabled hidden>↻ Load free chat models</button>
+      <!-- <div class="hint" id="hfModelHint">Loads model IDs into the Model name field above (type to filter). A starter list is preloaded — click to fetch the live list from Hugging Face.</div> -->
+      <!-- <div class="hint" style="margin-top:10px;">
+        There's no real “Sign in with Hugging Face” here — an OAuth login needs a fixed, pre-registered redirect URL, which this preview doesn't have since its address changes each time. Pasting a token above is the reliable equivalent.
+      </div> -->
+    </div>
+
+    <div class="section">
+      <h3>Story setup</h3>
+      <div class="field">
+        <label>Theme / plot / background / instructions</label>
+        <textarea id="instructions" placeholder="e.g. A locked-room mystery aboard a generation ship. The narrator is unreliable. Keep chapters short."></textarea>
+      </div>
+      <div class="field">
+        <label>Author style</label>
+        <select id="authorSelect">
+          <option value="none">None</option>
+          <option value="Arundhati Roy">Arundhati Roy</option>
+          <option value="Charles Bukowski">Charles Bukowski</option>
+          <option value="Charles Dickens">Charles Dickens</option>
+          <option value="Edgar Allan Poe">Edgar Allan Poe</option>
+          <option value="Emily Dickinson">Emily Dickinson</option>
+          <option value="Ernest Hemingway">Ernest Hemingway</option>
+          <option value="Franz Kafka">Franz Kafka</option>
+          <option value="Fyodor Dostoevsky">Fyodor Dostoevsky</option>
+          <option value="Gabriel García Márquez">Gabriel García Márquez</option>
+          <option value="George RR Martin">George RR Martin</option>
+          <option value="Haruki Murakami">Haruki Murakami</option>
+          <option value="Isaac Asimov">Isaac Asimov</option>
+          <option value="James Joyce">James Joyce</option>
+          <option value="Jhumpa Lahiri">Jhumpa Lahiri</option>
+          <option value="J.K. Rowling">JK Rowling</option>
+          <option value="Jonathan Steinbeck">Jonathon Steinback</option>
+          <option value="J.R.R. Tolkien">JRR Tolkien</option>
+          <option value="Kazuo Ishiguro">Kazuo Ishiguro</option>
+          <option value="Kurt Vonnegut">Kurt Vonnegut</option>
+          <option value="Lewis Carol">Lewis Carol</option>
+          <option value="Mario Puzo">Mario Puzo</option>
+          <option value="Mary Shelley">Mary Shelley</option>
+          <option value="Niccolo Machiavelli">Niccolo Machiavelli</option>
+          <option value="Stephen King">Stephen King</option>
+          <option value="William Shakespeare">Shakespeare</option>
+          <option value="Terry Pratchett">Terry Pratchett</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <input type="text" id="authorCustom" class="custom-input" placeholder="Describe a style…">
+      </div>
+      <div class="field">
+        <label>Genre</label>
+        <select id="genreSelect">
+          <option value="none">None</option>
+          <option>Academic</option>
+          <option>Adventure</option>
+          <option>Comedy / Satire</option>
+          <option>Cyberpunk</option>
+          <option>Drama</option>
+          <option>Dystopian</option>
+          <option>Historical Fiction</option>
+          <option>Horror</option>
+          <option>Fantasy</option>
+          <option>Fairy Tale</option>
+          <option>LitRPG</option>
+          <option>Magical Realism</option>
+          <option>Mystery</option>
+          <option>Noir</option>
+          <option>Nonfiction</option>
+          <option>Philosophy</option>
+          <option>Poetry</option>
+          <option>Romance</option>
+          <option>Sci-Fi</option>
+          <option>Slice of Life</option>
+          <option>Thriller</option>
+          <option>Western</option>
+          <option>Young Adult</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <input type="text" id="genreCustom" class="custom-input" placeholder="Name a genre…">
+      </div>
+      <div class="field">
+        <label>Language</label>
+        <select id="languageSelect">
+          <option>English</option>
+          <option>Hindi</option>
+          <option>Swedish</option>
+          <option value="custom">Custom…</option>
+        </select>
+        <input type="text" id="languageCustom" class="custom-input" placeholder="Name a language…">
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label>Language accent / dialect</label>
+        <input type="text" id="accentInput" list="accentList" placeholder="e.g. Scottish, Indian, Southern US…">
+        <datalist id="accentList">
+          <option value="American">
+          <option value="British (RP)">
+          <option value="Scottish">
+          <option value="Irish">
+          <option value="Australian">
+          <option value="Indian">
+          <option value="Nigerian">
+          <option value="Southern US">
+          <option value="New York">
+          <option value="Neutral / International">
+        </datalist>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Generation</h3>
+      <div class="field">
+        <label>Context length <span class="val" id="ctxVal">1024</span></label>
+        <input type="range" id="ctxSlider" min="128" max="4096" step="32" value="1024">
+        <div class="scale-labels"><span>128</span><span>4096</span></div>
+      </div>
+      <div class="field">
+        <label>Max new tokens <span class="val" id="maxTokVal">40</span></label>
+        <input type="range" id="maxTokSlider" min="1" max="100" step="1" value="40">
+        <div class="scale-labels"><span>1</span><span>100</span></div>
+      </div>
+      <div class="field">
+        <label>Creative Freedom <span class="val" id="creativityVal">balanced</span></label>
+        <input type="range" id="creativitySlider" min="0" max="100" value="50">
+        <div class="scale-labels"><span>factual</span><span>creative</span></div>
+      </div>
+      <div class="field">
+        <label>Tone <span class="val" id="toneVal">balanced</span></label>
+        <input type="range" id="toneSlider" min="0" max="100" value="50">
+        <div class="scale-labels"><span>dark</span><span>light</span></div>
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label>Mood <span class="val" id="moodVal">balanced</span></label>
+        <input type="range" id="moodSlider" min="0" max="100" value="50">
+        <div class="scale-labels"><span>tragedy</span><span>comedy</span></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h3>Auto-generate story</h3>
+      <div class="row" style="margin-bottom:12px;">
+        <span>Disabled</span>
+        <label class="switch">
+          <input type="checkbox" id="autoGenToggle">
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label>Trigger every <span class="val" id="autoNVal">25</span> words</label>
+        <input type="range" id="autoNSlider" min="3" max="150" value="25">
+      </div>
+      <div class="hint">Fires once you've typed this many new words. Your typing is never interrupted or overwritten while a response is pending.</div>
+    </div>
+
+    <div class="section">
+      <h3>Summary so far</h3>
+      <div id="summaryDisplay">No summary generated yet.</div>
+      <button class="btn-full" id="summaryGenBtn">✎ Generate summary now</button>
+      <div class="row" style="margin-top:12px;">
+        <span>Auto-summarize</span>
+        <label class="switch">
+          <input type="checkbox" id="autoSummaryToggle">
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+      <div class="field" style="margin-top:10px; margin-bottom:0;">
+        <label>Trigger every <span class="val" id="autoSumNVal">50</span> words</label>
+        <input type="range" id="autoSumNSlider" min="5" max="300" value="50">
+      </div>
+      <div class="hint">Summarizing runs in the background queue and only ever updates this panel — it never touches what you're typing.</div>
+    </div>
+
+    <div class="section">
+      <h3>Request ledger</h3>
+      <div class="ledger" id="ledger"><span class="ledger-empty">no requests yet</span></div>
+      <button class="btn-ghost" id="clearQueueBtn">Clear pending queue</button>
+    </div>
+
+    <div class="section">
+      <h3>Session</h3>
+      <div class="row">
+        <span>Remember on this device</span>
+        <label class="switch">
+          <input type="checkbox" id="rememberToggle">
+          <span class="slider-toggle"></span>
+        </label>
+      </div>
+      <div class="hint">Saves your settings, story setup, and draft to the browser's storage — not a cookie, and never your API key. There's no sign-in in this preview;</div>
+      <button class="btn-ghost" id="clearSavedBtn">Clear saved data</button>
+    </div>
+  </aside>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ============================================================
+     STATE
+  ============================================================ */
+  const state = {
+    theme: 'dark',
+    llmUrl: 'https://router.huggingface.co/v1/chat/completions',
+    model: 'Qwen/Qwen3-8B',
+    apiKey: 'None',
+    contextLength: 512,
+    maxNewTokens: 10,
+    creativity: 50,
+    tone: 50,
+    mood: 50,
+    autoGenEnabled: false,
+    autoGenEveryN: 25,
+    autoSummaryEnabled: false,
+    autoSummaryEveryN: 50,
+    instructions: '',
+    authorStyle: 'none',
+    authorStyleCustom: '',
+    genre: 'none',
+    genreCustom: '',
+    language: 'English',
+    languageCustom: '',
+    accent: '',
+    rememberEnabled: true,
+  };
+
+  let lastGenWordCount = 0;
+  let lastSummaryWordCount = 0;
+  let generating = false;
+  let autoPending = false;
+  let summaryGenerating = false;
+  let summaryCache = null;      // internal context-summary cache: { text, wordCountAt }
+  let summaryInFlight = false;
+  let queueLength = 0;
+  const ledgerItems = [];
+
+  const editor = document.getElementById('editor');
+
+  /* ============================================================
+     WORKER — all network calls run here, on their own thread,
+     processed one at a time with a 1s gap between calls.
+  ============================================================ */
+  const workerSrc = `
+    let queue = [];
+    let running = false;
+    function sleep(ms){ return new Promise(r => setTimeout(r, ms)); }
+
+    async function processLoop(){
+      if (running) return;
+      running = true;
+      while (queue.length){
+        const req = queue.shift();
+        postMessage({ type:'status', queueLength: queue.length });
+        try{
+          const headers = { 'Content-Type':'application/json' };
+          if (req.apiKey) headers['Authorization'] = 'Bearer ' + req.apiKey;
+          const res = await fetch(req.url, {
+            method:'POST',
+            headers,
+            body: JSON.stringify(req.body)
+          });
+          if (!res.ok){
+            const t = await res.text();
+            throw new Error('HTTP ' + res.status + ': ' + t.slice(0,200));
+          }
+          const data = await res.json();
+          postMessage({ type:'result', id:req.id, ok:true, data });
+        }catch(err){
+          postMessage({ type:'result', id:req.id, ok:false, error: String(err && err.message || err) });
+        }
+        await sleep(1000);
+      }
+      running = false;
+    }
+
+    self.onmessage = (e) => {
+      const msg = e.data;
+      if (msg.type === 'enqueue'){
+        queue.push(msg.request);
+        postMessage({ type:'status', queueLength: queue.length });
+        processLoop();
+      } else if (msg.type === 'clear'){
+        queue = [];
+        postMessage({ type:'status', queueLength: 0 });
+      }
+    };
+  `;
+  const worker = new Worker(URL.createObjectURL(new Blob([workerSrc], { type:'application/javascript' })));
+  const pending = new Map();
+
+  worker.onmessage = (e) => {
+    const msg = e.data;
+    if (msg.type === 'status'){
+      queueLength = msg.queueLength;
+      updateStatusBar();
+    } else if (msg.type === 'result'){
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      if (msg.ok) p.resolve(msg.data);
+      else p.reject(new Error(msg.error));
+    }
+  };
+
+  function llmRequest(kind, body){
+    const id = 'r' + Date.now() + Math.random().toString(36).slice(2);
+    ledgerItems.push({ id, kind });
+    renderLedger();
+    return new Promise((resolve, reject) => {
+      pending.set(id, {
+        resolve: (v) => { markLedgerDone(id); resolve(v); },
+        reject:  (e) => { markLedgerDone(id); reject(e); }
+      });
+      worker.postMessage({ type:'enqueue', request:{ id, url: state.llmUrl, apiKey: state.apiKey, body } });
+    });
+  }
+
+  function markLedgerDone(id){
+    const item = ledgerItems.find(i => i.id === id);
+    if (item) item.done = true;
+    renderLedger();
+  }
+
+  function ledgerClass(kind){
+    if (kind === 'summarize') return 'sum';
+    if (kind === 'usersummary') return 'usersum';
+    return 'gen';
+  }
+
+  function renderLedger(){
+    const el = document.getElementById('ledger');
+    if (ledgerItems.length === 0){
+      el.innerHTML = '<span class="ledger-empty">no requests yet</span>';
+      return;
+    }
+    el.innerHTML = ledgerItems.slice(-60).map(i =>
+      `<span class="tick ${ledgerClass(i.kind)}" style="opacity:${i.done ? 1 : 0.4}" title="${i.kind}${i.done ? ' · done' : ' · pending'}"></span>`
+    ).join('');
+  }
+
+  /* ============================================================
+     TEXT / OFFSET HELPERS (contenteditable-safe)
+  ============================================================ */
+  function getPlainText(){ return editor.textContent || ''; }
+
+  function getWordCount(text){
+    text = text.trim();
+    if (!text) return 0;
+    return text.split(/\s+/).filter(Boolean).length;
+  }
+
+  function insertTextNodeAtCursor(str){
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    range.deleteContents();
+    const node = document.createTextNode(str);
+    range.insertNode(node);
+    range.setStartAfter(node);
+    range.setEndAfter(node);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  function insertPlainTextAtCursor(text){
+    editor.focus();
+    const parts = String(text).split('\n');
+    parts.forEach((part, idx) => {
+      insertTextNodeAtCursor(part);
+      if (idx < parts.length - 1) insertTextNodeAtCursor('\n');
+    });
+    updateStatusBar();
+  }
+
+  function getOffsetNode(root, offset){
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node, count = 0;
+    while ((node = walker.nextNode())){
+      const len = node.textContent.length;
+      if (count + len >= offset) return { node, offset: offset - count };
+      count += len;
+    }
+    return { node: null, offset: 0 };
+  }
+
+  function getCursorOffset(){
+    const sel = window.getSelection();
+    if (!sel.rangeCount) return null;
+    const range = sel.getRangeAt(0);
+    if (!editor.contains(range.startContainer)) return null;
+    const pre = range.cloneRange();
+    pre.selectNodeContents(editor);
+    pre.setEnd(range.startContainer, range.startOffset);
+    return pre.toString().length;
+  }
+
+  function insertNodeAtOffset(root, offset, node){
+    const { node: textNode, offset: local } = getOffsetNode(root, offset);
+    const range = document.createRange();
+    if (textNode){
+      range.setStart(textNode, local);
+      range.setEnd(textNode, local);
+    } else {
+      range.selectNodeContents(root);
+      range.collapse(false);
+    }
+    range.insertNode(node);
+    return range;
+  }
+
+  /* ============================================================
+     CONTEXT BUILDING (with async background summarization)
+  ============================================================ */
+  function estimateTokens(wordCount){ return Math.ceil(wordCount / 0.75); }
+
+  async function buildContext(fullText){
+    const words = fullText.trim().split(/\s+/).filter(Boolean);
+    const tokenEstimate = estimateTokens(words.length);
+    const threshold = state.contextLength * 0.75;
+
+    if (tokenEstimate <= threshold) return fullText;
+
+    const tailWordCount = Math.max(20, Math.round(state.contextLength / 4));
+
+    if (summaryCache && (words.length - summaryCache.wordCountAt) < Math.round(state.contextLength / 8)){
+      const tail = words.slice(-tailWordCount).join(' ');
+      return `[The story so far]\n${summaryCache.text}\n--- \n${tail}`;
+    }
+
+    kickOffSummary(words);
+    const fallbackWordCount = Math.max(tailWordCount, Math.round(threshold));
+    return words.slice(-fallbackWordCount).join(' ');
+  }
+
+  async function kickOffSummary(words){
+    if (summaryInFlight) return;
+    summaryInFlight = true;
+    const maxSummaryWords = Math.max(10, Math.round(state.contextLength / 4));
+    const body = {
+      model: state.model || 'local-model',
+      messages: [
+        { role:'system', content:'You compress story drafts into terse writing-context summaries. Reply with only the summary — no preamble, no labels.' },
+        { role:'user', content: `Summarize the characters, setting, plot so far, and tone in ${maxSummaryWords} words or fewer:\n\n${words.join(' ')}` }
+      ],
+      max_tokens: Math.round(maxSummaryWords * 1.6),
+      temperature: 0.3
+    };
+    try{
+      const data = await llmRequest('summarize', body);
+      const text = extractContent(data);
+      if (text) summaryCache = { text: text.trim(), wordCountAt: words.length };
+    }catch(err){
+      console.warn('background summary failed:', err.message);
+    }finally{
+      summaryInFlight = false;
+    }
+  }
+
+  function extractContent(data){
+    console.log(data)
+    //try{
+      if (data.choices && data.choices[0]){
+        const c = data.choices[0];
+        if (c.message && typeof c.message.content === 'string') return c.message.content;
+        if (typeof c.text === 'string') return c.text;
+      }
+    //}catch(e){}
+    return '';
+  }
+
+  /* ============================================================
+     PROMPT CONSTRUCTION
+  ============================================================ */
+  function styleDescriptor(value, low, high){
+    if (value < 20) return `strongly ${low}`;
+    if (value < 40) return `somewhat ${low}`;
+    if (value < 60) return `balance of ${low} and ${high}`;
+    if (value < 80) return `somewhat ${high}`;
+    return `strongly ${high}`;
+  }
+
+  function effectiveAuthorStyle(){
+    return state.authorStyle === 'custom' ? state.authorStyleCustom.trim()
+         : state.authorStyle === 'none' ? '' : state.authorStyle;
+  }
+  function effectiveGenre(){
+    return state.genre === 'custom' ? state.genreCustom.trim()
+         : state.genre === 'none' ? '' : state.genre;
+  }
+  function effectiveLanguage(){
+    return state.language === 'custom' ? state.languageCustom.trim() : state.language;
+  }
+
+  function buildSystemPrompt(){
+    const parts = [
+      "You are a collaborative fiction co-writer. Continue the user's story seamlessly in the same voice, tense, and point of view — never restart, summarize, or repeat what's already written."
+    ];
+    const style = effectiveAuthorStyle();
+    if (style) parts.push(`Write in a literary style evocative of ${style}, without mentioning the author or copying specific passages.`);
+    const genre = effectiveGenre();
+    if (genre) parts.push(`Genre: ${genre}.`);
+    const language = effectiveLanguage();
+    if (language && language.toLowerCase() !== 'english') parts.push(`Write entirely in ${language}.`);
+    if (state.accent && state.accent.trim()) parts.push(`Give dialogue and narration a ${state.accent.trim()} accent/dialect in word choice and phrasing.`);
+    if (state.instructions && state.instructions.trim()) parts.push(`Story bible / instructions from the author: ${state.instructions.trim()}`);
+    parts.push(`Writing style leans ${styleDescriptor(state.creativity, 'factual and grounded', 'wildly imaginative and inventive')}.`);
+    parts.push(`Tone: ${styleDescriptor(state.tone, 'dark and foreboding', 'light and whimsical')}.`);
+    parts.push(`Mood: leaning ${styleDescriptor(state.mood, 'tragic', 'comedic')}.`);
+    parts.push("Output only the continuation text itself — no headers, labels, quotation marks, or notes.");
+    parts.push("Continue the story, write about ${targetWords} words.")
+    parts.push("No reasoning. Only output continuation. /no_think ")
+    return parts.join(' ');
+  }
+
+  /* ============================================================
+     GENERATION (story continuation)
+  ============================================================ */
+  async function generateContinuation(){
+    if (!state.llmUrl){ showConnError('Set an endpoint URL first.'); return; }
+    setGenerating(true);
+    const snapshotText = getPlainText();
+    const snapshotOffset = snapshotText.length;
+    const cursorAtEnd = (getCursorOffset() === snapshotOffset);
+
+    try{
+      const context = await buildContext(snapshotText);
+      const targetWords = Math.max(1, Math.round(state.maxNewTokens * 0.7));
+      const body = {
+        model: state.model || 'local-model',
+        messages: [
+          { role:'system', content: buildSystemPrompt() },
+          { role:'user', content: `${context} /no_think` }
+        ],
+        max_tokens: state.maxNewTokens,
+        temperature: 0.2 + (state.creativity / 100) * 1.1,
+      };
+      if (body.model.toLocaleLowerCase().includes('qwen')){
+        body['extra_body'] = {
+            top_k: 20,
+            chat_template_kwargs: {enable_thinking: false},
+        }
+      }
+      else {
+        body["parameters"] = {
+        reasoning_effort: "low"
+    }
+      }
+      console.log(body)
+      const data = await llmRequest('generate', body);
+      const text = extractContent(data).trim();
+      console.log(text);
+      if (text) insertAiText(text, snapshotOffset, cursorAtEnd);
+      lastGenWordCount = getWordCount(getPlainText());
+      clearConnError();
+      saveSessionDebounced();
+    }
+    //catch(err){showConnError('Generation failed: ' + err.message);}
+    finally{
+      setGenerating(false);
+    }
+  }
+
+  function insertAiText(text, snapshotOffset, cursorAtEnd){
+    const currentLen = getPlainText().length;
+    const insertOffset = Math.min(snapshotOffset, currentLen);
+    const needsLeadingSpace = insertOffset > 0 &&
+      !/\s$/.test(getPlainText().slice(0, insertOffset)) &&
+      !/^\s/.test(text);
+
+    const span = document.createElement('span');
+    span.className = 'ai-text';
+    span.textContent = (needsLeadingSpace ? ' ' : '') + text + ' ';
+
+    insertNodeAtOffset(editor, insertOffset, span);
+
+    if (cursorAtEnd){
+      const range = document.createRange();
+      range.setStartAfter(span);
+      range.setEndAfter(span);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    updateStatusBar();
+  }
+
+  function setGenerating(v){
+    generating = v;
+    document.getElementById('connDot').classList.toggle('busy', v);
+    updateStatusBar();
+  }
+
+  /* ============================================================
+     GENERATE BUTTON: click or Shift+Enter, 10s cooldown w/ ring
+  ============================================================ */
+  const GEN_CIRC = 43.98;
+  function startGenCooldown(){
+    const btn = document.getElementById('generateBtn');
+    const circle = document.getElementById('genTimerCircle');
+    btn.disabled = true;
+    circle.style.transition = 'none';
+    circle.style.strokeDashoffset = GEN_CIRC;
+    void circle.getBoundingClientRect();
+    circle.style.transition = 'stroke-dashoffset 10s linear';
+    circle.style.strokeDashoffset = '0';
+    setTimeout(() => {
+      btn.disabled = false;
+      circle.style.transition = 'none';
+      circle.style.strokeDashoffset = GEN_CIRC;
+    }, 10000);
+  }
+  function triggerGenerate(){
+    const btn = document.getElementById('generateBtn');
+    if (btn.disabled) return;
+    startGenCooldown();
+    generateContinuation();
+  }
+  document.getElementById('generateBtn').addEventListener('click', triggerGenerate);
+
+  /* ============================================================
+     USER-FACING SUMMARY (separate from internal context summary)
+  ============================================================ */
+  async function generateUserSummary(){
+    if (!state.llmUrl){ showConnError('Set an endpoint URL first.'); return; }
+    if (summaryGenerating) return;
+    const text = getPlainText();
+    const words = text.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0){
+      document.getElementById('summaryDisplay').textContent = 'Nothing written yet.';
+      return;
+    }
+    summaryGenerating = true;
+    updateStatusBar();
+    try{
+      const context = await buildContext(text);
+      const targetWords = Math.max(15, Math.round(state.contextLength / 4));
+      const body = {
+        model: state.model || 'local-model',
+        messages: [
+          { role:'system', content:'You write clear, reader-facing summaries of story drafts. Reply with only the summary.' },
+          { role:'user', content: `Summarize this draft so far in ${targetWords} words or fewer, covering characters, setting, and plot:\n\n${context}` }
+        ],
+        max_tokens: Math.round(targetWords * 1.6),
+        temperature: 0.3
+      };
+      const data = await llmRequest('usersummary', body);
+      const summary = extractContent(data).trim();
+      // This only ever writes to the read-only summary panel — the editor
+      // and whatever the user is currently typing are never touched.
+      document.getElementById('summaryDisplay').textContent = summary || '(empty response)';
+      lastSummaryWordCount = words.length;
+      clearConnError();
+      saveSessionDebounced();
+    }catch(err){
+      showConnError('Summary failed: ' + err.message);
+    }finally{
+      summaryGenerating = false;
+      updateStatusBar();
+    }
+  }
+  document.getElementById('summaryGenBtn').addEventListener('click', generateUserSummary);
+
+  /* ============================================================
+     UI: status bar, ledger, theme, sliders, toggles
+  ============================================================ */
+  function updateStatusBar(){
+    const text = getPlainText();
+    const words = getWordCount(text);
+    document.getElementById('wordCount').textContent = `${words} words`;
+    document.getElementById('tokEstimate').textContent = `~${estimateTokens(words)} tokens`;
+    document.getElementById('queueLabel').textContent = `queue: ${queueLength}`;
+    const connLabel = document.getElementById('connLabel');
+    const connDot = document.getElementById('connDot');
+    if (generating){
+      connLabel.textContent = 'composing…';
+      connDot.classList.add('live');
+    } else if (summaryGenerating){
+      connLabel.textContent = 'summarizing…';
+      connDot.classList.add('live');
+    } else {
+      connLabel.textContent = state.llmUrl ? 'ready' : 'not connected';
+      connDot.classList.toggle('live', !!state.llmUrl);
+    }
+  }
+
+  function showConnError(msg){
+    const el = document.getElementById('connError');
+    el.textContent = msg;
+    el.style.display = 'block';
+  }
+  function clearConnError(){ document.getElementById('connError').style.display = 'none'; }
+
+  let toastTimer = null;
+  function flashStatus(msg){
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.style.opacity = '1';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2200);
+  }
+
+  function applyTheme(){
+    //state.theme = (state.theme === 'dark'? 'light':'dark');
+    console.log(state.theme);
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.getElementById('themeBtn').textContent = state.theme === 'dark' ? '☾ Dark UI' : '☀ Light UI';
+  }
+
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    saveSessionDebounced();
+  });
+
+  document.getElementById('autoGenBtn').addEventListener('click', () => {
+    state.autoGenEnabled = !state.autoGenEnabled;
+    syncAutoGenUI();
+    saveSessionDebounced();
+  });
+  document.getElementById('autoGenToggle').addEventListener('change', (e) => {
+    state.autoGenEnabled = e.target.checked;
+    syncAutoGenUI();
+    saveSessionDebounced();
+  });
+  function syncAutoGenUI(){
+    document.getElementById('autoGenToggle').checked = state.autoGenEnabled;
+    const btn = document.getElementById('autoGenBtn');
+    btn.textContent = `◎ Auto-generate: ${state.autoGenEnabled ? 'on' : 'off'}`;
+    btn.classList.toggle('active', state.autoGenEnabled);
+    if (state.autoGenEnabled) lastGenWordCount = getWordCount(getPlainText());
+  }
+
+  document.getElementById('autoSummaryToggle').addEventListener('change', (e) => {
+    state.autoSummaryEnabled = e.target.checked;
+    if (state.autoSummaryEnabled) lastSummaryWordCount = getWordCount(getPlainText());
+    saveSessionDebounced();
+  });
+
+  document.getElementById('clearQueueBtn').addEventListener('click', () => {
+    worker.postMessage({ type:'clear' });
+  });
+
+  /* ---------- copy / cut / paste ---------- */
+  async function copyAllText(){
+    const text = getPlainText();
+    try{
+      await navigator.clipboard.writeText(text);
+      flashStatus('Copied to clipboard');
+    }catch(e){
+      legacyCopy(text);
+    }
+  }
+  function legacyCopy(text){
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try{
+      document.execCommand('copy');
+      flashStatus('Copied to clipboard');
+    }catch(e){
+      flashStatus('Copy blocked — select text and use Ctrl/Cmd+C');
+    }
+    document.body.removeChild(ta);
+  }
+  async function cutAllText(){
+    await copyAllText();
+    editor.textContent = '';
+    updateStatusBar();
+  }
+  async function pasteAtCursor(){
+    try{
+      const text = await navigator.clipboard.readText();
+      insertPlainTextAtCursor(text);
+      flashStatus('Pasted');
+    }catch(e){
+      flashStatus('Paste blocked by browser — use Ctrl/Cmd+V');
+    }
+  }
+  document.getElementById('copyBtn').addEventListener('click', copyAllText);
+  document.getElementById('cutBtn').addEventListener('click', cutAllText);
+  document.getElementById('pasteBtn').addEventListener('click', pasteAtCursor);
+
+  /* ---------- save menu ---------- */
+  function getFilenameBase(){ return 'draft-' + new Date().toISOString().slice(0,10); }
+  function downloadBlob(content, filename, type){
+    const blob = new Blob([content], { type });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  function saveAsTxt(){ downloadBlob(getPlainText(), getFilenameBase() + '.txt', 'text/plain'); }
+  function saveAsMd(){
+    const title = (state.instructions || 'Draft').split('\n')[0].slice(0, 70) || 'Draft';
+    downloadBlob(`# ${title}\n\n${getPlainText()}`, getFilenameBase() + '.md', 'text/markdown');
+  }
+  function saveAsPdf(){
+    if (!window.jspdf){ flashStatus('PDF library failed to load'); return; }
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit:'pt', format:'letter' });
+    const margin = 56;
+    const maxWidth = doc.internal.pageSize.getWidth() - margin * 2;
+    const pageHeight = doc.internal.pageSize.getHeight() - margin;
+    const lineHeight = 16;
+    doc.setFont('times', 'normal');
+    doc.setFontSize(12);
+    const lines = doc.splitTextToSize(getPlainText() || ' ', maxWidth);
+    let y = margin;
+    lines.forEach(line => {
+      if (y > pageHeight){ doc.addPage(); y = margin; }
+      doc.text(line, margin, y);
+      y += lineHeight;
+    });
+    doc.save(getFilenameBase() + '.pdf');
+  }
+  const saveMenuBtn = document.getElementById('saveMenuBtn');
+  const saveMenu = document.getElementById('saveMenu');
+  saveMenuBtn.addEventListener('click', (e) => { e.stopPropagation(); saveMenu.classList.toggle('open'); });
+  document.addEventListener('click', () => saveMenu.classList.remove('open'));
+  saveMenu.querySelectorAll('button').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const fmt = b.dataset.fmt;
+      if (fmt === 'txt') saveAsTxt();
+      else if (fmt === 'md') saveAsMd();
+      else if (fmt === 'pdf') saveAsPdf();
+      saveMenu.classList.remove('open');
+      flashStatus('Saved ' + fmt.toUpperCase());
+    });
+  });
+
+  /* ---------- connection fields ---------- */
+  //document.getElementById('llmUrl').addEventListener('input', (e) => { state.llmUrl = e.target.value.trim(); updateStatusBar(); saveSessionDebounced(); });
+  //document.getElementById('modelName').addEventListener('input', (e) => { state.model = e.target.value.trim(); saveSessionDebounced(); });
+  document.getElementById('apiKey').addEventListener('input', (e) => { state.apiKey = e.target.value; });
+
+  /* ---------- Hugging Face: endpoint + free model list ---------- */
+  const HF_CHAT_URL = 'https://router.huggingface.co/v1/chat/completions';
+  const HF_MODELS_URL = 'https://router.huggingface.co/v1/models';
+  // Starter list shown before (or if) the live fetch below succeeds — all
+  // confirmed available through HF Inference Providers' OpenAI-compatible router.
+  const CURATED_HF_MODELS = [
+    'Qwen/Qwen3-8B',
+    'openai/gpt-oss-20b',
+    'deepseek-ai/DeepSeek-V3-0324',
+    'deepseek-ai/DeepSeek-R1',
+    'mistralai/Mistral-7B-Instruct-v0.3'
+  ];
+
+  function escapeHtml(str){
+    return String(str).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+  }
+
+  function populateHfModelList(ids){
+    //const dl = document.getElementById('hfModelList');
+    //dl.innerHTML = ids.slice(0, 500).map(id => `<option value="${escapeHtml(id)}">`).join('');
+  }
+
+
+  document.getElementById('useHfBtn').addEventListener('click', () => {
+    state.llmUrl = HF_CHAT_URL;
+    document.getElementById('llmUrl').value = HF_CHAT_URL;
+    updateStatusBar();
+    saveSessionDebounced();
+    flashStatus('Endpoint set to Hugging Face');
+  });
+
+  document.getElementById('loadHfModelsBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('loadHfModelsBtn');
+    const hint = document.getElementById('hfModelHint');
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = 'Loading…';
+    try{
+      const headers = {};
+      if (state.apiKey) headers['Authorization'] = 'Bearer ' + state.apiKey;
+      const res = await fetch(HF_MODELS_URL, { headers });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      const ids = (data.data || []).map(m => m.id).filter(Boolean);
+      if (ids.length){
+        populateHfModelList(ids);
+        hint.textContent = `Loaded ${ids.length} live chat models — type in Model name above to filter.`;
+        flashStatus(`Loaded ${ids.length} models`);
+      } else {
+        throw new Error('empty response');
+      }
+    }catch(err){
+      populateHfModelList(CURATED_HF_MODELS);
+      hint.textContent = "Couldn't reach Hugging Face's model list — showing the starter list instead.";
+      flashStatus('Using starter model list');
+    }finally{
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  });
+
+  populateHfModelList(CURATED_HF_MODELS);
+
+  /* ---------- story setup fields ---------- */
+  document.getElementById('instructions').addEventListener('input', (e) => { state.instructions = e.target.value; saveSessionDebounced(); });
+  document.getElementById('accentInput').addEventListener('input', (e) => { state.accent = e.target.value; saveSessionDebounced(); });
+
+  function setupSelectWithCustom(selectId, customId, stateKey, customStateKey){
+    const select = document.getElementById(selectId);
+    const custom = document.getElementById(customId);
+    select.addEventListener('change', () => {
+      state[stateKey] = select.value;
+      custom.style.display = select.value === 'custom' ? 'block' : 'none';
+      saveSessionDebounced();
+    });
+    custom.addEventListener('input', () => { state[customStateKey] = custom.value; saveSessionDebounced(); });
+  }
+  setupSelectWithCustom('authorSelect', 'authorCustom', 'authorStyle', 'authorStyleCustom');
+  setupSelectWithCustom('genreSelect', 'genreCustom', 'genre', 'genreCustom');
+  setupSelectWithCustom('languageSelect', 'languageCustom', 'language', 'languageCustom');
+
+  /* ---------- sliders ---------- */
+  function bindSlider(id, valId, key, formatter){
+    const slider = document.getElementById(id);
+    const label = document.getElementById(valId);
+    slider.addEventListener('input', () => {
+      const v = Number(slider.value);
+      state[key] = v;
+      label.textContent = formatter ? formatter(v) : v;
+      saveSessionDebounced();
+    });
+    label.textContent = formatter ? formatter(Number(slider.value)) : slider.value;
+  }
+  bindSlider('ctxSlider', 'ctxVal', 'contextLength');
+  bindSlider('maxTokSlider', 'maxTokVal', 'maxNewTokens');
+  bindSlider('creativitySlider', 'creativityVal', 'creativity', v => styleDescriptor(v, 'factual', 'creative'));
+  bindSlider('toneSlider', 'toneVal', 'tone', v => styleDescriptor(v, 'dark', 'light'));
+  bindSlider('moodSlider', 'moodVal', 'mood', v => styleDescriptor(v, 'tragedy', 'comedy'));
+  bindSlider('autoNSlider', 'autoNVal', 'autoGenEveryN');
+  bindSlider('autoSumNSlider', 'autoSumNVal', 'autoSummaryEveryN');
+
+  /* ============================================================
+     EDITOR INPUT HANDLING
+  ============================================================ */
+  let debounceTimer = null;
+
+  editor.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.shiftKey){
+      e.preventDefault();
+      triggerGenerate();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey){
+      e.preventDefault();
+      insertTextNodeAtCursor('\n');
+    }
+  });
+
+  editor.addEventListener('input', () => {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      updateStatusBar();
+      maybeAutoGenerate();
+      maybeAutoSummarize();
+      saveSessionDebounced();
+    }, 250);
+  });
+
+  function maybeAutoGenerate(){
+    if (!state.autoGenEnabled || generating || autoPending) return;
+    const currentWords = getWordCount(getPlainText());
+    if (currentWords - lastGenWordCount >= state.autoGenEveryN){
+      autoPending = true;
+      generateContinuation().finally(() => { autoPending = false; });
+    }
+  }
+
+  function maybeAutoSummarize(){
+    if (!state.autoSummaryEnabled || summaryGenerating) return;
+    const currentWords = getWordCount(getPlainText());
+    if (currentWords - lastSummaryWordCount >= state.autoSummaryEveryN){
+      generateUserSummary();
+    }
+  }
+
+  /* ============================================================
+     PERSISTENCE (Claude's per-account artifact storage — not cookies)
+  ============================================================ */
+  let sessionSaveTimer = null;
+  function saveSessionDebounced(){
+    if (!state.rememberEnabled) return;
+    clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = setTimeout(saveSessionNow, 800);
+  }
+  function collectSettings(){
+    return {
+      theme: state.theme, llmUrl: state.llmUrl, model: state.model,
+      contextLength: state.contextLength, maxNewTokens: state.maxNewTokens,
+      creativity: state.creativity, tone: state.tone, mood: state.mood,
+      autoGenEnabled: state.autoGenEnabled, autoGenEveryN: state.autoGenEveryN,
+      autoSummaryEnabled: state.autoSummaryEnabled, autoSummaryEveryN: state.autoSummaryEveryN,
+      instructions: state.instructions,
+      authorStyle: state.authorStyle, authorStyleCustom: state.authorStyleCustom,
+      genre: state.genre, genreCustom: state.genreCustom,
+      language: state.language, languageCustom: state.languageCustom,
+      accent: state.accent, //editorText: editor.textContent
+    };
+  }
+  async function saveSessionNow(){
+    //if (!state.rememberEnabled) return;
+    try{
+      await localStorage.setItem('collab-editor-settings', JSON.stringify(collectSettings()), false);
+      await localStorage.setItem('collab-editor-draft', JSON.stringify({
+        text: editor.textContent,
+        summary: document.getElementById('summaryDisplay').textContent
+      }), false);
+    }catch(e){ console.warn('save failed', e); }
+  }
+  function applyLoadedSettingsToUI(){
+    applyTheme();
+    document.getElementById('llmUrl').value = state.llmUrl;
+    document.getElementById('modelName').value = state.model;
+    document.getElementById('instructions').value = state.instructions;
+    document.getElementById('accentInput').value = state.accent;
+
+    document.getElementById('authorSelect').value = state.authorStyle;
+    document.getElementById('authorCustom').value = state.authorStyleCustom;
+    document.getElementById('authorCustom').style.display = state.authorStyle === 'custom' ? 'block' : 'none';
+
+    document.getElementById('genreSelect').value = state.genre;
+    document.getElementById('genreCustom').value = state.genreCustom;
+    document.getElementById('genreCustom').style.display = state.genre === 'custom' ? 'block' : 'none';
+
+    document.getElementById('languageSelect').value = state.language;
+    document.getElementById('languageCustom').value = state.languageCustom;
+    document.getElementById('languageCustom').style.display = state.language === 'custom' ? 'block' : 'none';
+
+    ['ctxSlider|ctxVal|contextLength', 'maxTokSlider|maxTokVal|maxNewTokens'].forEach(spec => {
+      const [sliderId, valId, key] = spec.split('|');
+      document.getElementById(sliderId).value = state[key];
+      document.getElementById(valId).textContent = state[key];
+    });
+    document.getElementById('creativitySlider').value = state.creativity;
+    document.getElementById('creativityVal').textContent = styleDescriptor(state.creativity, 'factual', 'creative');
+    document.getElementById('toneSlider').value = state.tone;
+    document.getElementById('toneVal').textContent = styleDescriptor(state.tone, 'dark', 'light');
+    document.getElementById('moodSlider').value = state.mood;
+    document.getElementById('moodVal').textContent = styleDescriptor(state.mood, 'tragedy', 'comedy');
+    document.getElementById('autoNSlider').value = state.autoGenEveryN;
+    document.getElementById('autoNVal').textContent = state.autoGenEveryN;
+    document.getElementById('autoSumNSlider').value = state.autoSummaryEveryN;
+    document.getElementById('autoSumNVal').textContent = state.autoSummaryEveryN;
+    //document.getElementById('editor').textContent = state.editorText;
+
+    syncAutoGenUI();
+    document.getElementById('autoSummaryToggle').checked = state.autoSummaryEnabled;
+    document.getElementById('rememberToggle').checked = true;
+  }
+  async function loadSession(){
+    try{
+      const s = await localStorage.getItem('collab-editor-settings', false);
+      if (s){
+        Object.assign(state, JSON.parse(s));
+        state.rememberEnabled = true;
+        applyLoadedSettingsToUI();
+      }
+    }catch(e){ /* nothing saved yet */ }
+    try{
+      const d = await localStorage.getItem('collab-editor-draft', false);
+      if (d){
+        const draft = JSON.parse(d);
+        if (draft.text) {
+          editor.focus();
+          insertPlainTextAtCursor(draft.text);
+        }
+        if (draft.summary) document.getElementById('summaryDisplay').textContent = draft.summary;
+        lastGenWordCount = getWordCount(getPlainText());
+        lastSummaryWordCount = lastGenWordCount;
+      }
+    }catch(e){ /* nothing saved yet */ }
+    updateStatusBar();
+  }
+  document.getElementById('rememberToggle').addEventListener('change', async (e) => {
+    state.rememberEnabled = e.target.checked;
+    if (state.rememberEnabled){ await saveSessionNow(); flashStatus('Remembering settings on this device'); }
+  });
+  document.getElementById('clearSavedBtn').addEventListener('click', async () => {
+    try{
+      await localStorage.delete('collab-editor-settings', false);
+      await localStorage.delete('collab-editor-draft', false);
+      flashStatus('Saved data cleared');
+    }catch(e){ flashStatus('Nothing to clear'); }
+  });
+
+  /* ============================================================
+     INIT
+  ============================================================ */
+  applyTheme();
+  syncAutoGenUI();
+  updateStatusBar();
+  loadSession().then(() => { editor.focus(); });
+})();
+</script>
+</body>
+</html>
